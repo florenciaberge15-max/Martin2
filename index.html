@@ -1503,45 +1503,74 @@ label.chk input{width:22px;height:22px;min-width:0;padding:0;flex:none;accent-co
     var txt = conTexto ? textoPlano() : '';
     var fb = $('#share-fb'); fb.hidden = true; fb.textContent = '';
 
-    /* si el menú de compartir no se puede abrir: botones directos, sin mandar a descargar WhatsApp */
-    function alternativas(motivo){
-      fb.textContent = '';
-      fb.appendChild(el('p', 'No se pudo abrir el menú de compartir' + (motivo ? ' (' + motivo + ')' : '') + '. Probá con estas opciones (envían solo el texto):'));
-      var fila = el('div', undefined, 'row');
-      function boton(txtBtn, paquete){
-        var b = el('button', txtBtn, 'btn'); b.type = 'button';
-        b.addEventListener('click', function(){
-          if(!txt){ avisoInforme('Tildá el texto para enviarlo'); return; }
-          window.location.href = 'intent://send?text=' + encodeURIComponent(txt) + '#Intent;scheme=whatsapp;package=' + paquete + ';end';
-        });
-        return b;
+    function mbDe(lista){
+      var n = 0; lista.forEach(function(m){ n += (m.blob && m.blob.size) || 0; });
+      return Math.round(n / 1048576);
+    }
+    function aFiles(lista){
+      return lista.map(function(m){ return new File([m.blob], m.nombre, {type: m.blob.type}); });
+    }
+    /* un solo intento por toque: el navegador no deja repetir sin que se vuelva a tocar */
+    function intentar(texto, lista, alFallar){
+      var data = { title: 'Informe de trabajo' };
+      if(texto) data.text = texto;
+      if(lista.length){
+        try {
+          var fs = aFiles(lista);
+          if(navigator.canShare && !navigator.canShare({files: fs})){ alFallar('NotSupportedFiles'); return; }
+          data.files = fs;
+        } catch(e){ alFallar(e && e.name); return; }
       }
-      fila.appendChild(boton('WhatsApp Business', 'com.whatsapp.w4b'));
-      fila.appendChild(boton('WhatsApp', 'com.whatsapp'));
-      fb.appendChild(fila);
+      navigator.share(data).catch(function(e){
+        if(e && e.name === 'AbortError') return;
+        alFallar(e && e.name);
+      });
+    }
+
+    function alternativas(motivo){
+      var fotos = elegidos.filter(function(m){ return m.tipo !== 'video'; });
+      var hayVideos = fotos.length < elegidos.length;
+      fb.textContent = '';
+      fb.appendChild(el('p', 'No se pudo abrir el menú de compartir con todo junto' + (motivo ? ' (' + motivo + ')' : '') +
+        '. Archivos elegidos: ' + plural(elegidos.length, 'archivo', 'archivos') + ', unos ' + mbDe(elegidos) + ' MB. ' +
+        'Probá enviarlo en partes:'));
+      var f1 = el('div', undefined, 'row');
+      function btn(texto, fn){ var b = el('button', texto, 'btn'); b.type = 'button'; b.addEventListener('click', fn); return b; }
+      if(hayVideos && fotos.length){
+        f1.appendChild(btn('Texto y fotos (sin videos)', function(){
+          intentar(txt, fotos, function(m2){ avisoInforme('No se pudo (' + (m2 || 'error') + ')'); });
+        }));
+      }
+      if(hayVideos){
+        f1.appendChild(btn('Solo los videos', function(){
+          intentar('', elegidos.filter(function(m){ return m.tipo === 'video'; }), function(m2){ avisoInforme('No se pudo (' + (m2 || 'error') + ')'); });
+        }));
+      }
+      if(txt){
+        f1.appendChild(btn('Solo el texto', function(){
+          intentar(txt, [], function(m2){ avisoInforme('No se pudo (' + (m2 || 'error') + ')'); });
+        }));
+      }
+      fb.appendChild(f1);
+      if(txt){
+        var f2 = el('div', undefined, 'row');
+        function wa(nombre, paquete){
+          return btn(nombre, function(){
+            window.location.href = 'intent://send?text=' + encodeURIComponent(txt) + '#Intent;scheme=whatsapp;package=' + paquete + ';end';
+          });
+        }
+        f2.appendChild(wa('Texto a WhatsApp Business', 'com.whatsapp.w4b'));
+        fb.appendChild(f2);
+      }
       fb.hidden = false;
     }
 
     if(!navigator.share){
-      if(!txt){ avisoInforme('Desde la compu no se pueden enviar archivos'); return; }
-      window.open('https://wa.me/?text=' + encodeURIComponent(txt), '_blank', 'noopener');
+      avisoInforme('Este navegador no tiene el menú de compartir. Abrí la app desde Chrome.');
       return;
     }
-    var data = { title: 'Informe de trabajo' };
-    if(txt) data.text = txt;
-    try {
-      var files = elegidos.map(function(m){ return new File([m.blob], m.nombre, {type: m.blob.type}); });
-      if(files.length && navigator.canShare && navigator.canShare({files: files})) data.files = files;
-    } catch(_){}
-    if(!data.text && !data.files){ avisoInforme('No se pudieron preparar los archivos'); return; }
-    navigator.share(data).catch(function(e){
-      if(e && e.name === 'AbortError') return;
-      if(data.files && data.text){
-        delete data.files;
-        avisoInforme('No se pudieron adjuntar los archivos, va solo el texto');
-        navigator.share(data).catch(function(e2){ if(!(e2 && e2.name === 'AbortError')) alternativas(e2 && e2.name); });
-      } else alternativas(e && e.name);
-    });
+    if(!txt && !elegidos.length){ avisoInforme('Elegí algo para compartir'); return; }
+    intentar(txt, elegidos, alternativas);
   });
 
   $('#descargar').addEventListener('click', function(){
